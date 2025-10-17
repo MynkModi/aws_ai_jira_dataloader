@@ -1,0 +1,61 @@
+import pymysql
+import os
+import json
+
+rds_host = "jeeradb.dummy-host.ca-central-1.rds.amazonaws.com"
+username = "jeeradb"
+password = "dummy-pwd"
+
+def lambda_handler(event, context):
+    try:
+        # First connect to the default MySQL database
+        conn = pymysql.connect(host=rds_host, user=username, password=password, database="mysql")
+        with conn.cursor() as cursor:
+            # Create the jeeradb database if it doesn't exist
+            cursor.execute("CREATE DATABASE IF NOT EXISTS jeeradb")
+            conn.commit()
+        conn.close()
+
+        # Now connect to the jeeradb database
+        conn = pymysql.connect(host=rds_host, user=username, password=password, database="jeeradb")
+        with conn.cursor() as cursor:
+            # Create the epic table if it doesn't exist
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS jira_epics (
+                    issue_key VARCHAR(50) PRIMARY KEY,
+                    summary TEXT,
+                    fix_version TEXT
+                )
+            """)
+
+            # Check if event is a list or single item
+            if isinstance(event, list):
+                items = event
+            else:
+                items = [event]  # Treat single item as a list with one element
+
+            for item in items:
+                # Extract and process each field from the item
+                issue_key = item.get('issue_key', '')
+                summary = item.get('summary', '')
+                fix_version = item.get('fix_version', '')
+
+                sql = """
+                    INSERT INTO jira_epics (issue_key, summary, fix_version)
+                    VALUES (%s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                    summary=VALUES(summary),
+                    fix_version=VALUES(fix_version)
+                """
+                cursor.execute(sql, (issue_key, summary, fix_version))
+
+            conn.commit()
+            return {"statusCode": 200, "body": "Epic table created, data inserted"}
+
+    except Exception as e:
+        print(f"Error: {str(e)}")
+        return {"statusCode": 500, "body": str(e)}
+
+    finally:
+        if 'conn' in locals():
+            conn.close()

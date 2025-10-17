@@ -1,0 +1,89 @@
+import pymysql
+import os
+import json
+
+rds_host = "jeeradb.dummy-host.ca-central-1.rds.amazonaws.com"
+username = "jeeradb"
+password = "dummy-pwd"
+
+def lambda_handler(event, context):
+    try:
+        # First connect to the default MySQL database
+        conn = pymysql.connect(host=rds_host, user=username, password=password, database="mysql")
+        with conn.cursor() as cursor:
+            # Create the jeeradb database if it doesn't exist
+            cursor.execute("CREATE DATABASE IF NOT EXISTS jeeradb")
+        conn.commit()
+        conn.close()
+        
+        # Now connect to the jeeradb database
+        conn = pymysql.connect(host=rds_host, user=username, password=password, database="jeeradb")
+        with conn.cursor() as cursor:
+            # Create the test plan table if it doesn't exist
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS jira_test_plans (
+                    issue_key VARCHAR(50) PRIMARY KEY,
+                    summary TEXT,
+                    status VARCHAR(50),
+                    fix_version TEXT,
+                    total_tests INT,
+                    total_pass INT,
+                    total_fail INT
+                )
+            """)
+            
+            # Check if event is a list or single item
+            if isinstance(event, list):
+                items = event
+            else:
+                items = [event]  # Treat single item as a list with one element
+            
+            for item in items:
+                # Extract and process each field from the item
+                issue_key = item.get('issue_key', '')
+                summary = item.get('summary', '')
+                status = item.get('status', '')
+                fix_version = item.get('fix_version', '')
+                total_tests = item.get('total_tests', 0)
+                total_pass = item.get('total_pass', 0)
+                total_fail = item.get('total_fail', 0)
+                
+                # Convert string values to integers if they come as strings
+                try:
+                    total_tests = int(total_tests) if total_tests else 0
+                except (ValueError, TypeError):
+                    total_tests = 0
+                    
+                try:
+                    total_pass = int(total_pass) if total_pass else 0
+                except (ValueError, TypeError):
+                    total_pass = 0
+                    
+                try:
+                    total_fail = int(total_fail) if total_fail else 0
+                except (ValueError, TypeError):
+                    total_fail = 0
+                
+                sql = """
+                INSERT INTO jira_test_plans (issue_key, summary, status, fix_version, total_tests, total_pass, total_fail)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE 
+                    summary=VALUES(summary), 
+                    status=VALUES(status),
+                    fix_version=VALUES(fix_version),
+                    total_tests=VALUES(total_tests),
+                    total_pass=VALUES(total_pass),
+                    total_fail=VALUES(total_fail)
+                """
+                cursor.execute(sql, (issue_key, summary, status, fix_version, total_tests, total_pass, total_fail))
+        
+        conn.commit()
+        return {"statusCode": 200, "body": "Test plan table created, data inserted"}
+    
+    except Exception as e:
+        print(f"Error: {str(e)}")
+        return {"statusCode": 500, "body": str(e)}
+    
+    finally:
+        if 'conn' in locals():
+            conn.close()

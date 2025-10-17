@@ -1,0 +1,111 @@
+import pymysql
+import os
+import json
+
+rds_host = "jeeradb.dummy-host.ca-central-1.rds.amazonaws.com"
+username = "jeeradb"
+password = "dummy-pwd"
+
+def lambda_handler(event, context):
+    try:
+        # First connect to the default MySQL database
+        conn = pymysql.connect(host=rds_host, user=username, password=password, database="mysql")
+        with conn.cursor() as cursor:
+            # Create the jeeradb database if it doesn't exist
+            cursor.execute("CREATE DATABASE IF NOT EXISTS jeeradb")
+        conn.commit()
+        conn.close()
+        
+        # Now connect to the jeeradb database
+        conn = pymysql.connect(host=rds_host, user=username, password=password, database="jeeradb")
+        with conn.cursor() as cursor:
+            # Create the table if it doesn't exist with all required columns including new fields
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS jira_issues (
+                    issue_key VARCHAR(50) PRIMARY KEY,
+                    summary TEXT,
+                    priority VARCHAR(20),
+                    status VARCHAR(50),
+                    fix_version TEXT,
+                    description TEXT,
+                    creation_date DATETIME,
+                    reported_by VARCHAR(100),
+                    assignee VARCHAR(100),
+                    assigned_team TEXT
+                )
+            """)
+            
+            # Check if event is a list or single item
+            if isinstance(event, list):
+                items = event
+            else:
+                items = [event]  # Treat single item as a list with one element
+            
+            for item in items:
+                # Extract and process each field from the item
+                issue_key = item.get('issue_key', '')
+                summary = item.get('summary', '')
+                priority = item.get('priority', '')
+                status = item.get('status', '')
+                fix_version = item.get('fix_version', '')
+                description = item.get('description', '')
+                creation_date = item.get('creation_date', '')
+                reported_by = item.get('reported_by', '')
+                assignee = item.get('assignee', '')
+                assigned_team = item.get('assigned_team', '')
+                
+                # Clean up creation_date if needed
+                if creation_date:
+                    try:
+                        # Handle JIRA date format and convert to MySQL compatible format
+                        if isinstance(creation_date, str):
+                            # Remove timezone info and milliseconds for MySQL compatibility
+                            creation_date_clean = creation_date
+                            if '+' in creation_date_clean:
+                                creation_date_clean = creation_date_clean.split('+')[0]
+                            if 'T' in creation_date_clean:
+                                creation_date_clean = creation_date_clean.replace('T', ' ')
+                            if '.' in creation_date_clean:
+                                creation_date_clean = creation_date_clean.split('.')[0]
+                            creation_date = creation_date_clean
+                    except Exception as date_error:
+                        print(f"Date parsing error: {date_error}")
+                        creation_date = None
+                
+                sql = """
+                INSERT INTO jira_issues (issue_key, summary, priority, status, fix_version, description, creation_date, reported_by, assignee, assigned_team)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE 
+                    summary=VALUES(summary), 
+                    priority=VALUES(priority), 
+                    status=VALUES(status),
+                    fix_version=VALUES(fix_version),
+                    description=VALUES(description),
+                    creation_date=VALUES(creation_date),
+                    reported_by=VALUES(reported_by),
+                    assignee=VALUES(assignee),
+                    assigned_team=VALUES(assigned_team)
+                """
+                cursor.execute(sql, (
+                    issue_key, 
+                    summary, 
+                    priority, 
+                    status,
+                    fix_version,
+                    description,
+                    creation_date,
+                    reported_by,
+                    assignee,
+                    assigned_team
+                ))
+        
+        conn.commit()
+        return {"statusCode": 200, "body": "Database and table created, data inserted"}
+    
+    except Exception as e:
+        print(f"Error: {str(e)}")
+        return {"statusCode": 500, "body": str(e)}
+    
+    finally:
+        if 'conn' in locals():
+            conn.close()
