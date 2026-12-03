@@ -31,8 +31,6 @@ The project creates and populates five different tables in the `jeeradb` databas
 4.  **`jira_test_executions`**: Stores test execution data.
 5.  **`jira_tests`**: Stores test case data.
 
-## Support
-Reach out to modimayank@gmail.com for any queries.
 
 ## Roadmap
 Future enhancements planned for JIRAF include:
